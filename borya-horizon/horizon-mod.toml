@@ -1,0 +1,9 @@
+id = "mcfriend"
+name = "Боря"
+version = "0.1.0"
+description = "Некоммерческий community-порт McFriend для Horizon."
+authors = ["DoNila"]
+credits = "Оригинальный McFriend 1.0.0 создан DoNila. Community-порт; не монетизировать."
+api = "0.2"
+side = "both"
+capabilities = ["registries"]
