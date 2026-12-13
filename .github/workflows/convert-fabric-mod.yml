@@ -57,13 +57,18 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Build converter and fetch pinned Horizon source
+      - name: Build Java converter and fetch pinned Horizon source
         working-directory: Horizon-Translator
         shell: bash
         run: |
           set -euo pipefail
+          # The upstream get-horizon.sh is committed with CRLF line endings.
+          # Normalize it before running under Bash on Linux.
+          sed -i 's/\r$//' scripts/get-horizon.sh mod-converter/build.sh mod-converter/jdk.sh
           bash scripts/get-horizon.sh
-          bash scripts/build.sh
+          # Build only the Java mod converter; scripts/build.sh also builds
+          # unrelated Rust shader/resource-pack converters and wastes runner time.
+          bash mod-converter/build.sh
           test -s mod-converter/build/horizon-port.jar
 
       - name: Convert mod.jar
