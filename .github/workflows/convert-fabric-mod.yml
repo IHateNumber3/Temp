@@ -85,12 +85,10 @@ jobs:
               raise SystemExit("Expected PACKAGE regex use was not found; source may have changed.")
           source = source.replace(old_use, new_use, 1)
 
-          # isDeclarationPrefix previously used a greedy regex over an entire
-          # source-line prefix. Decompiled sources can contain exceptionally long
-          # lines, causing Java's backtracking regex engine itself to overflow.
+          # Avoid regex backtracking on long decompiler-generated source lines.
           start = source.index("    static boolean isDeclarationPrefix(String before) {")
           end = source.index("\n    /** Walks up from a declaration's line", start)
-          replacement = """    static boolean isDeclarationPrefix(String before) {
+          replacement = r'''    static boolean isDeclarationPrefix(String before) {
         String s = before;
         int pos = 0;
         while (true) {
@@ -116,7 +114,18 @@ jobs:
         if (s.isEmpty()) return false;
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (!(Character.isLetterOrDigit(c) || c == '_' || c == '
+            if (!(Character.isLetterOrDigit(c) || c == '_' || c == '$' || c == '<' ||
+                    c == '>' || c == '[' || c == ']' || c == '?' || c == ',' ||
+                    c == '.' || c == '&' || Character.isWhitespace(c))) return false;
+        }
+        char lastChar = s.charAt(s.length() - 1);
+        if (!(Character.isLetterOrDigit(lastChar) || lastChar == '_' || lastChar == '$' ||
+                lastChar == '>' || lastChar == ']')) return false;
+        int lastSpace = s.lastIndexOf(' ');
+        String last = s.substring(lastSpace + 1);
+        return !NOT_A_TYPE.contains(last) && !s.endsWith(".");
+    }'''
+          source = source[:start] + replacement + source[end:]
           anchor = '    Path root() {\n'
           scanner = """    /** Reads a package declaration without regex backtracking on large decompiled files. */
           private static String packagePrefix(String source) {
