@@ -79,7 +79,8 @@ jobs:
           java -jar mod-converter/build/horizon-port.jar port \
             "$GITHUB_WORKSPACE/input/mod.jar" \
             --horizon-src "$GITHUB_WORKSPACE/Horizon-Translator/horizon-src" \
-            --out "$GITHUB_WORKSPACE/output"
+            --out "$GITHUB_WORKSPACE/output" \
+            --i-am-the-author "DoNila"
 
           test -d output || {
             echo "::error::Converter did not create the output bundle."
