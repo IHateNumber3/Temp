@@ -66,6 +66,76 @@ jobs:
           # Normalize it before running under Bash on Linux.
           sed -i 's/\r$//' scripts/get-horizon.sh mod-converter/build.sh mod-converter/jdk.sh
           bash scripts/get-horizon.sh
+          # Replace JavaSource's package-declaration regex with a linear scanner.
+          # Large/decompiler-generated source files must not trigger regex backtracking/stack growth.
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("mod-converter/src/horizonport/JavaSource.java")
+          source = path.read_text(encoding="utf-8")
+
+          old_field = '    private static final Pattern PACKAGE = Pattern.compile("^\\\\s*package\\\\s+([\\\\w.]+)\\\\s*;", Pattern.MULTILINE);\n'
+          if old_field not in source:
+              raise SystemExit("Expected PACKAGE regex declaration was not found; source may have changed.")
+          source = source.replace(old_field, "", 1)
+
+          old_use = '                Matcher m = PACKAGE.matcher(text);\n                String pkg = m.find() ? m.group(1).replace(\'.\', \'/\') + "/" : "";\n'
+          new_use = '                String pkg = packagePrefix(text);\n'
+          if old_use not in source:
+              raise SystemExit("Expected PACKAGE regex use was not found; source may have changed.")
+          source = source.replace(old_use, new_use, 1)
+
+          anchor = '    Path root() {\n'
+          scanner = """    /** Reads a package declaration without regex backtracking on large decompiled files. */
+          private static String packagePrefix(String source) {
+              int i = 0;
+              while (i < source.length()) {
+                  int end = source.indexOf('\\n', i);
+                  if (end < 0) end = source.length();
+
+                  int p = i;
+                  while (p < end && Character.isWhitespace(source.charAt(p))) p++;
+                  if (p + 7 <= end && source.regionMatches(p, "package", 0, 7)) {
+                      p += 7;
+                      if (p == end || Character.isWhitespace(source.charAt(p))) {
+                          while (p < end && Character.isWhitespace(source.charAt(p))) p++;
+                          int nameStart = p;
+                          boolean needIdentifier = true;
+                          while (p < end) {
+                              char c = source.charAt(p);
+                              if (needIdentifier) {
+                                  if (!Character.isJavaIdentifierStart(c)) break;
+                                  p++;
+                                  while (p < end && Character.isJavaIdentifierPart(source.charAt(p))) p++;
+                                  needIdentifier = false;
+                              } else if (c == '.') {
+                                  p++;
+                                  needIdentifier = true;
+                              } else {
+                                  break;
+                              }
+                          }
+                          if (!needIdentifier && p > nameStart) {
+                              while (p < end && Character.isWhitespace(source.charAt(p))) p++;
+                              if (p < end && source.charAt(p) == ';') {
+                                  return source.substring(nameStart, p).replace('.', '/') + "/";
+                              }
+                          }
+                      }
+                  }
+                  i = end + 1;
+              }
+              return "";
+          }
+
+          """
+          if anchor not in source:
+              raise SystemExit("Could not find insertion point for package scanner.")
+          source = source.replace(anchor, scanner + anchor, 1)
+          path.write_text(source, encoding="utf-8")
+          print("Patched JavaSource: package declarations now use a linear scanner.")
+          PY
+
           # Build only the Java mod converter; scripts/build.sh also builds
           # unrelated Rust shader/resource-pack converters and wastes runner time.
           bash mod-converter/build.sh
