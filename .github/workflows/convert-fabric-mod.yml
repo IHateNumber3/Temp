@@ -85,6 +85,244 @@ jobs:
               raise SystemExit("Expected PACKAGE regex use was not found; source may have changed.")
           source = source.replace(old_use, new_use, 1)
 
+          # isDeclarationPrefix previously used a greedy regex over an entire
+          # source-line prefix. Decompiled sources can contain exceptionally long
+          # lines, causing Java's backtracking regex engine itself to overflow.
+          start = source.index("    static boolean isDeclarationPrefix(String before) {")
+          end = source.index("\n    /** Walks up from a declaration's line", start)
+          replacement = """    static boolean isDeclarationPrefix(String before) {
+        String s = before;
+        int pos = 0;
+        while (true) {
+            while (pos < s.length() && Character.isWhitespace(s.charAt(pos))) pos++;
+            if (pos >= s.length() || s.charAt(pos) != '@') break;
+            pos++;
+            if (pos >= s.length() || !Character.isJavaIdentifierStart(s.charAt(pos))) return false;
+            pos++;
+            while (pos < s.length() && (Character.isJavaIdentifierPart(s.charAt(pos)) || s.charAt(pos) == '.')) pos++;
+            while (pos < s.length() && Character.isWhitespace(s.charAt(pos))) pos++;
+            if (pos < s.length() && s.charAt(pos) == '(') {
+                int depth = 1;
+                pos++;
+                while (pos < s.length() && depth > 0) {
+                    char c = s.charAt(pos++);
+                    if (c == '(') depth++;
+                    else if (c == ')') depth--;
+                }
+                if (depth != 0) return false;
+            }
+        }
+        s = s.substring(pos).trim();
+        if (s.isEmpty()) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!(Character.isLetterOrDigit(c) || c == '_' || c == '
+          anchor = '    Path root() {\n'
+          scanner = """    /** Reads a package declaration without regex backtracking on large decompiled files. */
+          private static String packagePrefix(String source) {
+              int i = 0;
+              while (i < source.length()) {
+                  int end = source.indexOf('\\n', i);
+                  if (end < 0) end = source.length();
+
+                  int p = i;
+                  while (p < end && Character.isWhitespace(source.charAt(p))) p++;
+                  if (p + 7 <= end && source.regionMatches(p, "package", 0, 7)) {
+                      p += 7;
+                      if (p == end || Character.isWhitespace(source.charAt(p))) {
+                          while (p < end && Character.isWhitespace(source.charAt(p))) p++;
+                          int nameStart = p;
+                          boolean needIdentifier = true;
+                          while (p < end) {
+                              char c = source.charAt(p);
+                              if (needIdentifier) {
+                                  if (!Character.isJavaIdentifierStart(c)) break;
+                                  p++;
+                                  while (p < end && Character.isJavaIdentifierPart(source.charAt(p))) p++;
+                                  needIdentifier = false;
+                              } else if (c == '.') {
+                                  p++;
+                                  needIdentifier = true;
+                              } else {
+                                  break;
+                              }
+                          }
+                          if (!needIdentifier && p > nameStart) {
+                              while (p < end && Character.isWhitespace(source.charAt(p))) p++;
+                              if (p < end && source.charAt(p) == ';') {
+                                  return source.substring(nameStart, p).replace('.', '/') + "/";
+                              }
+                          }
+                      }
+                  }
+                  i = end + 1;
+              }
+              return "";
+          }
+
+          """
+          if anchor not in source:
+              raise SystemExit("Could not find insertion point for package scanner.")
+          source = source.replace(anchor, scanner + anchor, 1)
+          path.write_text(source, encoding="utf-8")
+          print("Patched JavaSource: package declarations now use a linear scanner.")
+          PY
+
+          # Build only the Java mod converter; scripts/build.sh also builds
+          # unrelated Rust shader/resource-pack converters and wastes runner time.
+          bash mod-converter/build.sh
+          test -s mod-converter/build/horizon-port.jar
+
+      - name: Convert mod.jar
+        working-directory: Horizon-Translator
+        shell: bash
+        run: |
+          set -euo pipefail
+          java -jar mod-converter/build/horizon-port.jar port \
+            "$GITHUB_WORKSPACE/input/mod.jar" \
+            --horizon-src "$GITHUB_WORKSPACE/Horizon-Translator/horizon-src" \
+            --out "$GITHUB_WORKSPACE/output" \
+            --i-am-the-author "DoNila"
+
+          test -d output || {
+            echo "::error::Converter did not create the output bundle."
+            exit 1
+          }
+
+      - name: Package conversion result
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d output ]; then
+            cd output
+            zip -r "$GITHUB_WORKSPACE/horizon-port-result.zip" .
+          else
+            echo "No conversion bundle was produced."
+          fi
+
+      - name: Upload conversion result
+        if: always() && hashFiles('horizon-port-result.zip') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: horizon-port-result
+          path: horizon-port-result.zip
+          if-no-files-found: error
+          retention-days: 14
+ || c == '<' ||
+                    c == '>' || c == '[' || c == ']' || c == '?' || c == ',' ||
+                    c == '.' || c == '&' || Character.isWhitespace(c))) return false;
+        }
+        char lastChar = s.charAt(s.length() - 1);
+        if (!(Character.isLetterOrDigit(lastChar) || lastChar == '_' || lastChar == '
+          anchor = '    Path root() {\n'
+          scanner = """    /** Reads a package declaration without regex backtracking on large decompiled files. */
+          private static String packagePrefix(String source) {
+              int i = 0;
+              while (i < source.length()) {
+                  int end = source.indexOf('\\n', i);
+                  if (end < 0) end = source.length();
+
+                  int p = i;
+                  while (p < end && Character.isWhitespace(source.charAt(p))) p++;
+                  if (p + 7 <= end && source.regionMatches(p, "package", 0, 7)) {
+                      p += 7;
+                      if (p == end || Character.isWhitespace(source.charAt(p))) {
+                          while (p < end && Character.isWhitespace(source.charAt(p))) p++;
+                          int nameStart = p;
+                          boolean needIdentifier = true;
+                          while (p < end) {
+                              char c = source.charAt(p);
+                              if (needIdentifier) {
+                                  if (!Character.isJavaIdentifierStart(c)) break;
+                                  p++;
+                                  while (p < end && Character.isJavaIdentifierPart(source.charAt(p))) p++;
+                                  needIdentifier = false;
+                              } else if (c == '.') {
+                                  p++;
+                                  needIdentifier = true;
+                              } else {
+                                  break;
+                              }
+                          }
+                          if (!needIdentifier && p > nameStart) {
+                              while (p < end && Character.isWhitespace(source.charAt(p))) p++;
+                              if (p < end && source.charAt(p) == ';') {
+                                  return source.substring(nameStart, p).replace('.', '/') + "/";
+                              }
+                          }
+                      }
+                  }
+                  i = end + 1;
+              }
+              return "";
+          }
+
+          """
+          if anchor not in source:
+              raise SystemExit("Could not find insertion point for package scanner.")
+          source = source.replace(anchor, scanner + anchor, 1)
+          path.write_text(source, encoding="utf-8")
+          print("Patched JavaSource: package declarations now use a linear scanner.")
+          PY
+
+          # Build only the Java mod converter; scripts/build.sh also builds
+          # unrelated Rust shader/resource-pack converters and wastes runner time.
+          bash mod-converter/build.sh
+          test -s mod-converter/build/horizon-port.jar
+
+      - name: Convert mod.jar
+        working-directory: Horizon-Translator
+        shell: bash
+        run: |
+          set -euo pipefail
+          java -jar mod-converter/build/horizon-port.jar port \
+            "$GITHUB_WORKSPACE/input/mod.jar" \
+            --horizon-src "$GITHUB_WORKSPACE/Horizon-Translator/horizon-src" \
+            --out "$GITHUB_WORKSPACE/output" \
+            --i-am-the-author "DoNila"
+
+          test -d output || {
+            echo "::error::Converter did not create the output bundle."
+            exit 1
+          }
+
+      - name: Package conversion result
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d output ]; then
+            cd output
+            zip -r "$GITHUB_WORKSPACE/horizon-port-result.zip" .
+          else
+            echo "No conversion bundle was produced."
+          fi
+
+      - name: Upload conversion result
+        if: always() && hashFiles('horizon-port-result.zip') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: horizon-port-result
+          path: horizon-port-result.zip
+          if-no-files-found: error
+          retention-days: 14
+ ||
+                lastChar == '>' || lastChar == ']')) return false;
+        int lastSpace = s.lastIndexOf(' ');
+        String last = s.substring(lastSpace + 1);
+        return !NOT_A_TYPE.contains(last) && !s.endsWith(".");
+    }"""
+          source = source[:start] + replacement + source[end:]
+          source = source.replace(
+              "    private static final Pattern LEADING_ANNOTATION = Pattern.compile(\"^@[\\\\w.]+(?:\\\\([^)]*\\\\))?\\\\s*\");\n",
+              ""
+          )
+          source = source.replace(
+              "    private static final Pattern TYPE_AND_MODIFIERS = Pattern.compile(\"[\\\\w$<>\\\\[\\\\]?,.&\\\\s]*[\\\\w$>\\\\]]\");\n",
+              ""
+          )
+
           anchor = '    Path root() {\n'
           scanner = """    /** Reads a package declaration without regex backtracking on large decompiled files. */
           private static String packagePrefix(String source) {
