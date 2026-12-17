@@ -1,0 +1,70 @@
+name: Build Unity iOS IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Install gdown and download archive
+        env:
+          FILE_ID: ${{ secrets.GDRIVE_FILE_ID }}
+        run: |
+          pip3 install -q gdown
+          gdown "$FILE_ID" -O project.zip
+          ls -lh project.zip
+          file project.zip
+
+      - name: Unzip and prepare project
+        run: |
+          mkdir -p ios_project
+          unzip -q project.zip -d ios_project
+          rm -f project.zip
+
+          PROJ_PATH=$(find ios_project -maxdepth 4 -name "*.xcodeproj" | head -n 1)
+          PROJ_DIR=$(dirname "$PROJ_PATH")
+          echo "PROJ_PATH=$PROJ_PATH" >> "$GITHUB_ENV"
+          echo "PROJ_DIR=$PROJ_DIR" >> "$GITHUB_ENV"
+          echo "Found project: $PROJ_PATH"
+
+          # Права на выполнение скриптам Unity (частая проблема после архивации на Windows)
+          find "$PROJ_DIR" -name "*.sh" -exec chmod +x {} \;
+
+      - name: Check CocoaPods
+        run: |
+          if [ -f "$PROJ_DIR/Podfile" ]; then
+            cd "$PROJ_DIR"
+            pod install
+            WORKSPACE=$(find . -maxdepth 1 -name "*.xcworkspace" | head -n 1)
+            echo "BUILD_FLAG=-workspace" >> "$GITHUB_ENV"
+            echo "BUILD_TARGET=$PROJ_DIR/$WORKSPACE" >> "$GITHUB_ENV"
+          else
+            echo "BUILD_FLAG=-project" >> "$GITHUB_ENV"
+            echo "BUILD_TARGET=$PROJ_PATH" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build unsigned IPA
+        run: |
+          xcodebuild \
+            "$BUILD_FLAG" "$BUILD_TARGET" \
+            -scheme Unity-iPhone \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -name "*.app" | head -n 1)
+          mkdir -p Payload
+          cp -r "$APP_PATH" Payload/
+          zip -qr UnityGame.ipa Payload
+          ls -lh UnityGame.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UnityGame-IPA
+          path: UnityGame.ipa
