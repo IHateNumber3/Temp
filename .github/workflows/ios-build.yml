@@ -12,8 +12,8 @@ jobs:
         env:
           FILE_ID: ${{ secrets.GDRIVE_FILE_ID }}
         run: |
-          pip3 install -q gdown
-          gdown "$FILE_ID" -O project.zip
+          pip3 install -q --break-system-packages gdown
+          python3 -m gdown "$FILE_ID" -O project.zip
           ls -lh project.zip
           file project.zip
 
@@ -24,6 +24,12 @@ jobs:
           rm -f project.zip
 
           PROJ_PATH=$(find ios_project -maxdepth 4 -name "*.xcodeproj" | head -n 1)
+          if [ -z "$PROJ_PATH" ]; then
+            echo "ОШИБКА: .xcodeproj не найден! Проверь содержимое архива:"
+            ls -la ios_project
+            exit 1
+          fi
+
           PROJ_DIR=$(dirname "$PROJ_PATH")
           echo "PROJ_PATH=$PROJ_PATH" >> "$GITHUB_ENV"
           echo "PROJ_DIR=$PROJ_DIR" >> "$GITHUB_ENV"
@@ -35,6 +41,7 @@ jobs:
       - name: Check CocoaPods
         run: |
           if [ -f "$PROJ_DIR/Podfile" ]; then
+            echo "Найден Podfile, запускаем pod install..."
             cd "$PROJ_DIR"
             pod install
             WORKSPACE=$(find . -maxdepth 1 -name "*.xcworkspace" | head -n 1)
