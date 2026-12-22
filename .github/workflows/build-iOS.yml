@@ -134,11 +134,24 @@ jobs:
       GH_TOKEN: ${{ secrets.RECOMP_TOKEN || github.token }}
       GH_REPO: IHateNumber3/portal2-recomp
     steps:
+    
       - uses: actions/checkout@v4
         with:
           repository: IHateNumber3/portal2-recomp
           ref: main
           token: ${{ secrets.RECOMP_TOKEN || github.token }}
+
+      - name: Check private repository access
+        env:
+          GH_TOKEN: ${{ secrets.RECOMP_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "RECOMP_TOKEN is EMPTY"
+            exit 1
+          fi
+
+          gh api repos/IHateNumber3/portal2-recomp \
+            --jq '{full_name, permissions}'
 
       - name: Install tools
         run: |
