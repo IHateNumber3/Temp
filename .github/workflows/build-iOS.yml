@@ -147,11 +147,17 @@ jobs:
           gh api repos/IHateNumber3/portal2-recomp \
             --jq '{full_name, permissions}'
 
-      - uses: actions/checkout@v4
-        with:
-          repository: IHateNumber3/portal2-recomp
-          ref: main
-          token: ${{ secrets.RECOMP_TOKEN }}
+      - name: Clone private source repository
+        env:
+          GH_TOKEN: ${{ secrets.RECOMP_TOKEN }}
+        run: |
+          set -euo pipefail
+          git init
+          git remote add origin https://github.com/IHateNumber3/portal2-recomp.git
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $AUTH" \
+            fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          git checkout --force -B main refs/remotes/origin/main
 
       - name: Install tools
         run: |
