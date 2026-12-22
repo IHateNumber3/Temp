@@ -154,7 +154,11 @@ jobs:
           set -euo pipefail
           ARCHIVE="$RUNNER_TEMP/portal2-recomp.tar.gz"
           SOURCE="$RUNNER_TEMP/portal2-recomp-source"
-          gh api repos/IHateNumber3/portal2-recomp/tarball/main --output "$ARCHIVE"
+          curl --fail --silent --show-error --location \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/IHateNumber3/portal2-recomp/tarball/main \
+            --output "$ARCHIVE"
           mkdir -p "$SOURCE"
           tar -xzf "$ARCHIVE" -C "$SOURCE" --strip-components=1
           cp -a "$SOURCE/." "$GITHUB_WORKSPACE/"
