@@ -1,0 +1,411 @@
+name: Build iOS (unsigned ipa)
+
+# Reusable workflow hosted in the public Temp launcher repo; source code and depot stay in portal2-recomp.
+#
+# Secrets (Settings > Secrets and variables > Actions):
+#   STEAM_USER, STEAM_PASS : the Steam account that owns Portal 2
+#
+# First run: fetch_depot = true, and type a fresh Steam Guard code in guard_code.
+# The depot is stored as a private release "depot661", so later runs can use
+# fetch_depot = false and need no code.
+#
+# Audio plugins (mssmp3.asi, mssvoice.asi, binkawin.asi): turn on fetch_audio once.
+# The job downloads Linux game data (depot 621, ~12.6 GB) with SteamCMD, keeps
+# only those three small files as asi.zip in the same private release.
+# Without them the build works but music/voices may be silent.
+
+on:
+  workflow_call:
+    inputs:
+      fetch_depot:
+        description: "Download depot 661 with SteamCMD (needs Steam Guard code)"
+        type: boolean
+        required: false
+        default: true
+      fetch_audio:
+        description: "Also fetch the 3 audio plugins from depot 621 (12.6 GB download, once)"
+        type: boolean
+        required: false
+        default: true
+      guard_code:
+        description: "Steam Guard code (only if fetch_depot is on; leave empty otherwise)"
+        type: string
+        required: false
+        default: ""
+    secrets:
+      STEAM_USER:
+        required: true
+      STEAM_PASS:
+        required: true
+      RECOMP_TOKEN:
+        description: "PAT with Contents read/write access to IHateNumber3/portal2-recomp"
+        required: true
+  workflow_dispatch:
+    inputs:
+      fetch_depot:
+        description: "Download depot 661 with SteamCMD (needs Steam Guard code)"
+        type: boolean
+        default: true
+      fetch_audio:
+        description: "Also fetch the 3 audio plugins from depot 621 (12.6 GB download, once)"
+        type: boolean
+        default: true
+      guard_code:
+        description: "Steam Guard code (only if fetch_depot is on; leave empty otherwise)"
+        type: string
+        default: ""
+
+jobs:
+  depot:
+    if: ${{ inputs.fetch_depot }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.RECOMP_TOKEN || github.token }}
+      GH_REPO: IHateNumber3/portal2-recomp
+      STEAM_USER: ${{ secrets.STEAM_USER }}
+      STEAM_PASS: ${{ secrets.STEAM_PASS }}
+      GUARD: ${{ inputs.guard_code }}
+      FETCH_AUDIO: ${{ inputs.fetch_audio }}
+    steps:
+      - name: Free disk space (depot 621 is 12.6 GB)
+        if: ${{ inputs.fetch_audio }}
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install SteamCMD
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update -q
+          sudo apt-get install -y -q lib32gcc-s1 lib32stdc++6 ca-certificates curl zip
+          mkdir -p "$HOME/steamcmd"
+          curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C "$HOME/steamcmd"
+
+      - name: Download depot 661 (manifest pinned to the one the port was built for)
+        run: |
+          [ -n "$STEAM_USER" ] && [ -n "$STEAM_PASS" ] || { echo "STEAM_USER / STEAM_PASS secrets are not set"; exit 1; }
+          GUARD_ARGS=()
+          [ -n "$GUARD" ] && GUARD_ARGS=(+set_steam_guard_code "$GUARD")
+          DEPOTS=(+download_depot 620 661 8940703274703023246)
+          [ "$FETCH_AUDIO" = "true" ] && DEPOTS+=(+download_depot 620 621)
+          "$HOME/steamcmd/steamcmd.sh" \
+            +@sSteamCmdForcePlatformType linux \
+            "${GUARD_ARGS[@]}" \
+            +login "$STEAM_USER" "$STEAM_PASS" \
+            "${DEPOTS[@]}" \
+            +quit
+          D=$(find "$HOME" -type d -path "*/content/app_620/depot_661" | head -1)
+          echo "depot dir: $D"
+          ls "$D/bin/linux32/engine.so"
+          ls "$D/portal2/bin/linux32/server.so"
+          mkdir -p pack
+          cp -R "$D" pack/depot_661
+          (cd pack && zip -qr ../depot_661.zip depot_661)
+          ls -lh depot_661.zip
+          if [ "$FETCH_AUDIO" = "true" ]; then
+            mkdir -p asi
+            for f in mssmp3.asi mssvoice.asi binkawin.asi; do
+              F=$(find "$HOME" -path "*/content/app_620/depot_621/*" -name "$f" | head -1)
+              echo "$f -> ${F:-NOT FOUND}"
+              [ -n "$F" ] && cp "$F" asi/
+            done
+            ls -l asi
+            (cd asi && zip -q ../asi.zip *.asi)
+          fi
+
+      - name: Store in a private release
+        run: |
+          gh release view depot661 >/dev/null 2>&1 || gh release create depot661 --title depot661 --notes "private depot, do not share"
+          gh release upload depot661 depot_661.zip --clobber
+          [ -f asi.zip ] && gh release upload depot661 asi.zip --clobber || true
+
+  build:
+    needs: depot
+    # run after a successful download, or when the download was skipped
+    if: ${{ !cancelled() && (needs.depot.result == 'success' || needs.depot.result == 'skipped') }}
+    runs-on: macos-15
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ secrets.RECOMP_TOKEN || github.token }}
+      GH_REPO: IHateNumber3/portal2-recomp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IHateNumber3/portal2-recomp
+          ref: main
+          token: ${{ secrets.RECOMP_TOKEN || github.token }}
+
+      - name: Install tools
+        run: |
+          brew install cmake ninja sdl2 freetype fontconfig
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-ios
+          rustc --version
+          python3 --version
+          xcodebuild -version
+
+      - name: Fetch depot 661 (your own upload)
+        run: |
+          gh release download depot661 --pattern depot_661.zip --dir "$RUNNER_TEMP"
+          unzip -q "$RUNNER_TEMP/depot_661.zip" -d "$RUNNER_TEMP"
+          ls "$RUNNER_TEMP/depot_661/bin/linux32/engine.so"
+          ls "$RUNNER_TEMP/depot_661/portal2/bin/linux32/server.so"
+
+      - name: Stub game folder (+ optional audio plugins)
+        # The build reads the game folder only for the Miles audio plugins
+        # (bin/linux32/*.asi) and the icon. The 11 GB of data are not needed.
+        run: |
+          G="$RUNNER_TEMP/game"
+          mkdir -p "$G/portal2" "$G/platform" "$G/bin/linux32"
+          touch "$G/portal2/pak01_dir.vpk"
+          if gh release download depot661 --pattern asi.zip --dir "$RUNNER_TEMP"; then
+            unzip -qjo "$RUNNER_TEMP/asi.zip" '*.asi' -d "$G/bin/linux32"
+          else
+            echo "no asi.zip in the release: building without audio plugins"
+          fi
+          ls -l "$G/bin/linux32"
+
+      - name: Valve's libsteam_api (Steamworks.NET 20.1.0, SHA-256 checked)
+        run: |
+          mkdir -p deps
+          curl -fsSL --retry 3 -o deps/sw.unitypackage \
+            "https://github.com/rlabrecque/Steamworks.NET/releases/download/20.1.0/Steamworks.NET_20.1.0.unitypackage"
+          echo "3be79e6bdf53c86210267bf39f46362bb839130896006aec26364c5efc37e314  deps/sw.unitypackage" | shasum -a 256 -c -
+          T=$(mktemp -d)
+          tar -xzf deps/sw.unitypackage -C "$T"
+          for d in "$T"/*; do
+            [ -f "$d/asset" ] && [ -f "$d/pathname" ] || continue
+            p=$(head -1 "$d/pathname")
+            case "$p" in
+              */Plugins/steam_api.bundle/*)
+                rel="${p#*/Plugins/steam_api.bundle/}"
+                mkdir -p "deps/steam_api.bundle/$(dirname "$rel")"
+                cp "$d/asset" "deps/steam_api.bundle/$rel" ;;
+            esac
+          done
+          ls -l deps/steam_api.bundle/Contents/MacOS/libsteam_api.dylib
+
+      - name: libd3d9metal for iOS (mtld3d, pinned commit)
+        run: |
+          SRC="$PWD/deps/mtld3d-native"
+          mkdir -p "$SRC"
+          git -C "$SRC" init -q
+          git -C "$SRC" fetch -q --depth 1 https://github.com/kanapitsas/mtld3d.git 101f37d3d45c760e95e20176f758b9d309c23885
+          git -C "$SRC" checkout -q --force FETCH_HEAD
+          TARGET="$SRC/native/target"
+          (cd "$SRC/native" && CARGO_TARGET_DIR="$TARGET" cargo build -q --profile production --target aarch64-apple-ios)
+          ls -l "$TARGET/aarch64-apple-ios/production/libd3d9metal.a"
+
+      - name: Write config/local.json
+        run: |
+          mkdir -p config
+          python3 - <<'EOF'
+          import json, os
+          t = os.environ['RUNNER_TEMP']
+          cwd = os.getcwd()
+          c = {
+            'game_root': f'{t}/game',
+            'linux_root': f'{t}/depot_661',
+            'steam_api_dylib': f'{cwd}/deps/steam_api.bundle/Contents/MacOS/libsteam_api.dylib',
+            'steam_appid': 620,
+            'depot_id': 661,
+            'ios_bundle_id': 'local.portal2recomp.ci',
+            'd3d9metal_ios': {'device': f'{cwd}/deps/mtld3d-native/native/target/aarch64-apple-ios/production/libd3d9metal.a'},
+            # 'language': 'russian',   # uncomment to bake the game language into the app
+          }
+          json.dump(c, open('config/local.json', 'w'), indent=2)
+          print(json.dumps(c, indent=2))
+          EOF
+
+      - name: Prepare the Linux modules (gameprep)
+        run: python3 tools/gameprep.py
+
+      - name: Keep the prepared modules (the ipa does not seem to contain them)
+        run: |
+          du -sh build/game/prep
+          ls build/game/prep | head -50
+          (cd build/game && zip -qr "$GITHUB_WORKSPACE/prep.zip" prep)
+          ls -lh prep.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Portal2-prep
+          path: prep.zip
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Add Language menu (Settings > Portal 2 > Game language)
+        # Patches the sources in the runner only (the repo is not modified):
+        # settings.c + main_ios.c + Root.plist. Asserts if an anchor changed.
+        run: |
+          python3 - <<'PYEOF'
+          #!/usr/bin/env python3
+          """Adds Settings > Portal 2 > Language (P2Language -> P2_LANGUAGE) to the iOS app.
+          Run from the repo root. Idempotent: does nothing if already applied."""
+          from pathlib import Path
+
+          def patch(path, anchor, new, before=True):
+              p = Path(path); s = p.read_text()
+              if 'P2Language' in s or 'P2_LANGUAGE' in s and path.endswith('main_ios.c'):
+                  print(f'{path}: already patched'); return
+              assert s.count(anchor) == 1, f'{path}: anchor not found exactly once: {anchor[:50]!r}'
+              s = s.replace(anchor, new + anchor if before else anchor + new)
+              p.write_text(s); print(f'{path}: patched')
+
+          # 1. settings.c: P2Language -> P2_LANGUAGE ("auto" leaves the variable unset)
+          patch('runtime/ios/settings.c',
+                '    {"P2TouchControls", "P2_TOUCH_CONTROLS", NULL, NULL},',
+                '    {"P2Language", "P2_LANGUAGE", NULL, NULL},                  // auto, or a Steam language name (russian, german...)\n')
+
+          # 2. main_ios.c: P2_LANGUAGE replaces the -language baked into launch.args
+          patch('ios/main_ios.c',
+                '    // Options du runtime absentes : dossiers de Documents',
+                '''    // Language from Settings > Portal 2 (or P2_LANGUAGE): replaces the one baked into launch.args.
+              const char *language = getenv("P2_LANGUAGE");
+              if (language && *language) {
+                  for (int i = 1; i + 1 < count; ++i)
+                      if (!strcmp(arguments[i], "-language")) {
+                          free(arguments[i]); free(arguments[i + 1]);
+                          memmove(arguments + i, arguments + i + 2, (size_t)(count - i - 2) * sizeof(*arguments));
+                          count -= 2; --i;
+                      }
+                  push("-language"); push(language);
+                  fprintf(stderr, "[ios] language: %s\\n", language);
+              }
+          ''')
+
+          # 3. Root.plist: the Language list, after the Renderer entry
+          LANGS = [('auto', 'Build default'), ('russian', 'Русский'), ('english', 'English'), ('ukrainian', 'Українська'),
+                   ('german', 'Deutsch'), ('french', 'Français'), ('spanish', 'Español'), ('latam', 'Español (Latinoamérica)'),
+                   ('italian', 'Italiano'), ('polish', 'Polski'), ('portuguese', 'Português'), ('brazilian', 'Português (Brasil)'),
+                   ('dutch', 'Nederlands'), ('danish', 'Dansk'), ('finnish', 'Suomi'), ('norwegian', 'Norsk'),
+                   ('swedish', 'Svenska'), ('czech', 'Čeština'), ('hungarian', 'Magyar'), ('romanian', 'Română'),
+                   ('bulgarian', 'Български'), ('greek', 'Ελληνικά'), ('turkish', 'Türkçe'), ('thai', 'ไทย'),
+                   ('japanese', '日本語'), ('koreana', '한국어'), ('schinese', '简体中文'), ('tchinese', '繁體中文')]
+          t = '\t\t\t\t'
+          block = ('\t\t<dict>\n\t\t\t<key>FooterText</key>\n'
+                   '\t\t\t<string>Language of the game text and voices. The game folder must contain that language (portal2/resource/gameui_NAME.txt). Applies the next time the game starts.</string>\n'
+                   '\t\t\t<key>Title</key>\n\t\t\t<string>Language</string>\n\t\t\t<key>Type</key>\n\t\t\t<string>PSGroupSpecifier</string>\n\t\t</dict>\n'
+                   '\t\t<dict>\n\t\t\t<key>DefaultValue</key>\n\t\t\t<string>auto</string>\n\t\t\t<key>Key</key>\n\t\t\t<string>P2Language</string>\n'
+                   '\t\t\t<key>Title</key>\n\t\t\t<string>Game language</string>\n\t\t\t<key>Titles</key>\n\t\t\t<array>\n'
+                   + ''.join(f'{t}<string>{title}</string>\n' for _, title in LANGS) +
+                   '\t\t\t</array>\n\t\t\t<key>Type</key>\n\t\t\t<string>PSMultiValueSpecifier</string>\n\t\t\t<key>Values</key>\n\t\t\t<array>\n'
+                   + ''.join(f'{t}<string>{value}</string>\n' for value, _ in LANGS) +
+                   '\t\t\t</array>\n\t\t</dict>\n')
+          p = Path('ios/Settings.bundle/Root.plist'); s = p.read_text()
+          if 'P2Language' in s:
+              print('Root.plist: already patched')
+          else:
+              i = s.index('<string>P2Renderer</string>')
+              end = s.index('\t\t</dict>\n', i) + len('\t\t</dict>\n')
+              p.write_text(s[:end] + block + s[end:]); print('Root.plist: patched')
+          PYEOF
+
+      - name: Add console keyboard (iOS keyboard for the console button)
+        # Patches runtime/ios/touch_controls.m on the runner only. Asserts if an anchor changed.
+        run: |
+          python3 - <<'PYEOF'
+          #!/usr/bin/env python3
+          """iOS: show the system keyboard when the game console is opened from the touch overlay
+          (SDL_StartTextInput), hide it when the game UI goes away (SDL_StopTextInput).
+          Run from the repo root. Idempotent."""
+          from pathlib import Path
+
+          p = Path('runtime/ios/touch_controls.m')
+          s = p.read_text()
+          if 'showKeyboard' in s:
+              print('touch_controls.m: already patched')
+          else:
+              def once(old, new):
+                  global s
+                  assert s.count(old) == 1, f'anchor not found exactly once: {old[:60]!r}'
+                  s = s.replace(old, new)
+
+              # state
+              once('    BOOL duckToggled;         // état du mode Toggle Duck (indépendant du doigt)\n',
+                   '    BOOL duckToggled;         // état du mode Toggle Duck (indépendant du doigt)\n'
+                   '    BOOL consoleTyping;       // clavier iOS affiché pour la console\n'
+                   '    CFTimeInterval keyboardAt; // moment où le clavier a été demandé\n')
+              # method, before releaseAll
+              once('- (void)releaseAll {\n',
+                   '''// Clavier iOS pour la console : SDL_StartTextInput fait apparaître le clavier,
+          // le texte tapé arrive au jeu en SDL_TEXTINPUT. Thread principal seulement.
+          - (void)showKeyboard:(BOOL)on {
+              if (on == consoleTyping) return;
+              consoleTyping = on;
+              if (on) {
+                  keyboardAt = CACurrentMediaTime();
+                  // Zone où se trouve la ligne de saisie de la console (en points) : SDL remonte
+                  // la vue pour que cette zone reste au-dessus du clavier.
+                  CGRect b = self.bounds;
+                  SDL_Rect r = {0, (int)(b.size.height * .50), (int)b.size.width, (int)(b.size.height * .15)};
+                  SDL_SetTextInputRect(&r);
+                  SDL_StartTextInput();
+              } else {
+                  SDL_StopTextInput();
+              }
+              fprintf(stderr, "[ios] clavier console : %s\\n", on ? "affiché" : "masqué");
+          }
+          - (void)releaseAll {
+          ''')
+              # open the keyboard with the console button
+              once('    if (down) rt_ios_console_command("toggleconsole");\n',
+                   '    if (down) { rt_ios_console_command("toggleconsole"); [self showKeyboard:YES]; }\n')
+              # hide it when the game UI goes away, or if the console never opened
+              once('''        menu = ui;
+                  if (menu) [self releaseAll];
+                  redraw(self);
+              }
+          ''', '''        menu = ui;
+                  if (menu) [self releaseAll];
+                  else [self showKeyboard:NO];   // l'interface (console comprise) vient de disparaître
+                  redraw(self);
+              }
+              // La console ne s'est pas ouverte (interface jamais apparue) : ne pas laisser le clavier.
+              if (consoleTyping && !menu && CACurrentMediaTime() - keyboardAt > 1.5) [self showKeyboard:NO];
+          ''')
+              p.write_text(s)
+              print('touch_controls.m: patched')
+          PYEOF
+
+      - name: iOS dependencies (SDL2, FreeType, gl4es)
+        run: P2_IOS_DEPS="$PWD/deps/ios-deps" ios/deps/build.sh device
+
+      - name: Build iOS app (signing skipped)
+        # build_ios.py ends with ios/signing/sign.py (needs an Xcode profile).
+        # In CI only, replace it with a no-op: SideStore/ESign sign the ipa later.
+        run: |
+          printf 'import sys\nprint("signing skipped (CI): ", sys.argv[1:])\n' > ios/signing/sign.py
+          python3 tools/build_ios.py --target device --release --deps "$PWD/deps/ios-deps/device"
+          ls -lh build/ios/device/Portal2.app
+
+      - name: Package unsigned ipa
+        run: |
+          mkdir -p ipa/Payload
+          cp -R build/ios/device/Portal2.app ipa/Payload/
+          (cd ipa && zip -qry ../Portal2-unsigned.ipa Payload)
+          ls -lh Portal2-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Portal2-unsigned-ipa
+          path: Portal2-unsigned.ipa
+          retention-days: 1
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-logs
+          path: |
+            build/**/*.log
+            build/ios/device/link.rsp
+            config/local.json
+          retention-days: 1
+          if-no-files-found: ignore
