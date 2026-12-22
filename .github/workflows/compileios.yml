@@ -1,0 +1,33 @@
+
+name: Build Portal 2 iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      fetch_depot:
+        description: "Download depot from Steam"
+        type: boolean
+        required: true
+        default: false
+      fetch_audio:
+        description: "Download audio plugins from Steam"
+        type: boolean
+        required: true
+        default: false
+      guard_code:
+        description: "Steam Guard code (leave empty when downloads are disabled)"
+        type: string
+        required: false
+        default: ""
+
+jobs:
+  build:
+    uses: IHateNumber3/portal2-recomp/.github/workflows/build-iOS.yml@main
+    with:
+      fetch_depot: ${{ inputs.fetch_depot }}
+      fetch_audio: ${{ inputs.fetch_audio }}
+      guard_code: ${{ inputs.guard_code }}
+    secrets:
+      STEAM_USER: ${{ secrets.STEAM_USER }}
+      STEAM_PASS: ${{ secrets.STEAM_PASS }}
+      RECOMP_TOKEN: ${{ secrets.RECOMP_TOKEN }}
