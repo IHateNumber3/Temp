@@ -1,4 +1,3 @@
-
 name: Build Portal 2 iOS IPA
 
 on:
@@ -22,7 +21,7 @@ on:
 
 jobs:
   build:
-    uses: IHateNumber3/portal2-recomp/.github/workflows/build-iOS.yml@main
+    uses: ./.github/workflows/build-iOS.yml
     with:
       fetch_depot: ${{ inputs.fetch_depot }}
       fetch_audio: ${{ inputs.fetch_audio }}
