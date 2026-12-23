@@ -3,6 +3,11 @@ name: Build Portal 2 iOS IPA
 on:
   workflow_dispatch:
     inputs:
+      source_branch:
+        description: "Branch in portal2-recomp to compile (for example: main)"
+        type: string
+        required: true
+        default: "main"
       fetch_depot:
         description: "Download depot from Steam"
         type: boolean
@@ -23,6 +28,7 @@ jobs:
   build:
     uses: ./.github/workflows/build-iOS.yml
     with:
+      source_branch: ${{ inputs.source_branch }}
       fetch_depot: ${{ inputs.fetch_depot }}
       fetch_audio: ${{ inputs.fetch_audio }}
       guard_code: ${{ inputs.guard_code }}
