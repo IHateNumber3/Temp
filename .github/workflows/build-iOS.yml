@@ -145,6 +145,20 @@ jobs:
       GH_REPO: IHateNumber3/portal2-recomp
     steps:
 
+      - name: Normalize and validate source branch
+        env:
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+        run: |
+          set -euo pipefail
+          SOURCE_BRANCH="$(printf '%s' "$SOURCE_BRANCH" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+          if [ -z "$SOURCE_BRANCH" ]; then
+            echo "source_branch is empty"
+            exit 1
+          fi
+          git check-ref-format --branch "$SOURCE_BRANCH"
+          echo "SOURCE_BRANCH=$SOURCE_BRANCH" >> "$GITHUB_ENV"
+          echo "Compiling source branch: [$SOURCE_BRANCH]"
+
       - name: Check private repository CONTENTS access
         env:
           GH_TOKEN: ${{ secrets.RECOMP_TOKEN }}
@@ -154,9 +168,14 @@ jobs:
             echo "RECOMP_TOKEN is EMPTY or was not passed to this workflow"
             exit 1
           fi
-          echo "Checking the contents endpoint (not just repository metadata)..."
-          gh api "repos/IHateNumber3/portal2-recomp/contents?ref=${{ inputs.source_branch }}" \
-            --jq '.[0] | {name, type, path}'
+          echo "Checking contents access for branch: [$SOURCE_BRANCH]"
+          curl --http1.1 --fail --silent --show-error --retry 5 --retry-all-errors \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            --get --data-urlencode "ref=$SOURCE_BRANCH" \
+            "https://api.github.com/repos/IHateNumber3/portal2-recomp/contents" \
+            | jq '.[0] | {name, type, path}'
 
       - name: Download private source repository
         env:
@@ -167,27 +186,12 @@ jobs:
           SOURCE="$RUNNER_TEMP/portal2-recomp-source"
           # Request the archive from GitHub's API. curl must retain the PAT
           # across the API -> codeload redirect for a private repository.
-          curl --fail --silent --show-error --location --location-trusted \
+          curl --http1.1 --fail --silent --show-error --retry 5 --retry-all-errors --location --location-trusted \
             -H "Authorization: Bearer $GH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/IHateNumber3/portal2-recomp/tarball/${{ inputs.source_branch }}" \
+            "https://api.github.com/repos/IHateNumber3/portal2-recomp/tarball/$SOURCE_BRANCH" \
             --output "$ARCHIVE"
-          test -s "$ARCHIVE"
-          mkdir -p "$SOURCE"
-          tar -xzf "$ARCHIVE" -C "$SOURCE" --strip-components=1
-          cp -a "$SOURCE/." "$GITHUB_WORKSPACE/"
-          test -f tools/build_ios.py
-          echo "Private source downloaded successfully."
-
-      - name: Download private source repository
-        env:
-          GH_TOKEN: ${{ secrets.RECOMP_TOKEN }}
-        run: |
-          set -euo pipefail
-          ARCHIVE="$RUNNER_TEMP/portal2-recomp.tar.gz"
-          SOURCE="$RUNNER_TEMP/portal2-recomp-source"
-          gh api repos/IHateNumber3/portal2-recomp/tarball/${{ inputs.source_branch }} > "$ARCHIVE"
           test -s "$ARCHIVE"
           mkdir -p "$SOURCE"
           tar -xzf "$ARCHIVE" -C "$SOURCE" --strip-components=1
