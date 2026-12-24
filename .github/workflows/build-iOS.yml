@@ -132,10 +132,33 @@ jobs:
           gh release upload depot661 depot_661.zip --clobber
           [ -f asi.zip ] && gh release upload depot661 asi.zip --clobber || true
 
+  # Always stage the 32-bit GNU C++ runtime, even when reusing the cached Steam depot.
+  # matchmaking.so imports C++ RTTI/typeinfo objects from libstdc++.so.6.
+  runtime-libs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install 32-bit GNU C++ runtime
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update -q
+          sudo apt-get install -y -q libstdc++6:i386 libgcc-s1:i386
+          mkdir -p runtime-libs
+          cp -L /usr/lib/i386-linux-gnu/libstdc++.so.6 runtime-libs/libstdc++.so.6
+          cp -L /usr/lib/i386-linux-gnu/libgcc_s.so.1 runtime-libs/libgcc_s.so.1
+          file runtime-libs/*
+          readelf -h runtime-libs/libstdc++.so.6 | grep -E 'Class:|Machine:'
+          readelf -h runtime-libs/libgcc_s.so.1 | grep -E 'Class:|Machine:'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux32-cxx-runtime
+          path: runtime-libs/
+          retention-days: 1
+          if-no-files-found: error
+
   build:
-    needs: depot
+    needs: [depot, runtime-libs]
     # run after a successful download, or when the download was skipped
-    if: ${{ !cancelled() && (needs.depot.result == 'success' || needs.depot.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.runtime-libs.result == 'success' && (needs.depot.result == 'success' || needs.depot.result == 'skipped') }}
     runs-on: macos-15
     timeout-minutes: 150
     permissions:
@@ -215,6 +238,19 @@ jobs:
           unzip -q "$RUNNER_TEMP/depot_661.zip" -d "$RUNNER_TEMP"
           ls "$RUNNER_TEMP/depot_661/bin/linux32/engine.so"
           ls "$RUNNER_TEMP/depot_661/portal2/bin/linux32/server.so"
+
+      - name: Add 32-bit C++ runtime to the guest depot
+        uses: actions/download-artifact@v4
+        with:
+          name: linux32-cxx-runtime
+          path: ${{ runner.temp }}/linux32-cxx-runtime
+
+      - name: Install C++ runtime in Linux module directory
+        run: |
+          D="$RUNNER_TEMP/depot_661/bin/linux32"
+          cp "$RUNNER_TEMP/linux32-cxx-runtime/libstdc++.so.6" "$D/libstdc++.so.6"
+          cp "$RUNNER_TEMP/linux32-cxx-runtime/libgcc_s.so.1" "$D/libgcc_s.so.1"
+          ls -lh "$D"/libstdc++.so.6 "$D"/libgcc_s.so.1
 
       - name: Stub game folder (+ optional audio plugins)
         # The build reads the game folder only for the Miles audio plugins
