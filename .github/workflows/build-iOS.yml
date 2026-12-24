@@ -21,7 +21,7 @@ on:
         description: "Branch in portal2-recomp to compile"
         type: string
         required: false
-        default: "main"
+        default: "ios-virtual-mouse-map-editor"
       fetch_depot:
         description: "Download depot 661 with SteamCMD (needs Steam Guard code)"
         type: boolean
@@ -51,7 +51,7 @@ on:
         description: "Branch in portal2-recomp to compile"
         type: string
         required: true
-        default: "main"
+        default: "ios-virtual-mouse-map-editor"
       fetch_depot:
         description: "Download depot 661 with SteamCMD (needs Steam Guard code)"
         type: boolean
@@ -323,6 +323,15 @@ jobs:
 
       - name: Keep the prepared modules (the ipa does not seem to contain them)
         run: |
+          set -euo pipefail
+          test -s build/game/prep/vbsp
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          layout = json.loads(Path("build/game/prep/layout.json").read_text())
+          assert any(m.get("name") == "vbsp" for m in layout.get("modules", [])), "VBSP missing from prep/layout.json"
+          print("VBSP verified in build/game/prep")
+          PY
           du -sh build/game/prep
           ls build/game/prep | head -50
           (cd build/game && zip -qr "$GITHUB_WORKSPACE/prep.zip" prep)
