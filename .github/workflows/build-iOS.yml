@@ -324,12 +324,12 @@ jobs:
       - name: Keep the prepared modules (the ipa does not seem to contain them)
         run: |
           set -euo pipefail
-          test -s build/game/prep/vbsp
+          test -s build/game/prep/vbsp_linux
           python3 - <<'PY'
           import json
           from pathlib import Path
           layout = json.loads(Path("build/game/prep/layout.json").read_text())
-          assert any(m.get("name") == "vbsp" for m in layout.get("modules", [])), "VBSP missing from prep/layout.json"
+          assert any(m.get("name") == "vbsp_linux" for m in layout.get("modules", [])), "VBSP missing from prep/layout.json"
           print("VBSP verified in build/game/prep")
           PY
           du -sh build/game/prep
